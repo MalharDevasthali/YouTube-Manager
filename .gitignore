@@ -3,3 +3,4 @@ secrets/
 __pycache__/
 uploads.log
 *.env
+.claude/settings.local.json

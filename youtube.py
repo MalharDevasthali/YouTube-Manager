@@ -17,6 +17,7 @@ Claude shows that preview to the creator and runs it with --yes only after the c
   python youtube.py update <video_id> [--title] [--desc-file] [--tags] [--privacy]
          [--publish-at] [--thumb] --yes
   python youtube.py visibility <video_id> private|unlisted|public --yes
+  python youtube.py delete <video_id> --yes      # PERMANENT: deletes the video from the channel
   python youtube.py bio --desc-file bio.txt [--keywords "a b c"] --yes   # channel description
   python youtube.py banner <image.png> --yes      # channel banner (2048x1152 min, 6 MB max)
   python youtube.py playlists                    # list playlists
@@ -24,6 +25,7 @@ Claude shows that preview to the creator and runs it with --yes only after the c
   python youtube.py playlist-add <playlist_id> <video_id> --yes
   python youtube.py sections                     # homepage sections (shelves)
   python youtube.py section-add <playlist_id> [--position 0] --yes   # playlist shelf on homepage
+  python youtube.py section-add <pl1> <pl2> ... --title "Shelf" [--position 1] --yes  # multi-playlist shelf
   python youtube.py section-delete <section_id> --yes
   python youtube.py comments <video_id> [--n 20]
   python youtube.py reply <comment_id> "text" --yes
@@ -385,6 +387,23 @@ def cmd_visibility(a):
     cmd_update(a)
 
 
+def cmd_delete(a):
+    api = yt()
+    r = api.videos().list(part="snippet,status,statistics", id=a.video_id).execute()
+    if not r.get("items"):
+        sys.exit(f"Video {a.video_id} not found.")
+    v = r["items"][0]
+    if v["snippet"]["channelId"] != my_channel(api, "id")["id"]:
+        sys.exit(f"Video {a.video_id} is not on this channel.")
+    summary = {"action": "DELETE VIDEO PERMANENTLY (cannot be undone)", "video": a.video_id,
+               "title": v["snippet"]["title"], "visibility": v["status"]["privacyStatus"],
+               "views": v.get("statistics", {}).get("viewCount")}
+    if not confirm(a, summary):
+        return
+    api.videos().delete(id=a.video_id).execute()
+    print("Video deleted.")
+
+
 def cmd_bio(a):
     api = yt()
     ch = my_channel(api, "snippet,brandingSettings")
@@ -444,8 +463,13 @@ def cmd_playlist_add(a):
 
 
 def cmd_section_add(a):
-    body = {"snippet": {"type": "singlePlaylist", "position": a.position},
-            "contentDetails": {"playlists": [a.playlist_id]}}
+    if len(a.playlist_id) > 1 or a.title:  # several playlists under one titled shelf
+        if not a.title:
+            sys.exit("--title is required for a shelf with several playlists")
+        snippet = {"type": "multiplePlaylists", "title": a.title, "position": a.position}
+    else:
+        snippet = {"type": "singlePlaylist", "position": a.position}
+    body = {"snippet": snippet, "contentDetails": {"playlists": a.playlist_id}}
     if not confirm(a, {"action": "ADD HOMEPAGE SECTION", **body}):
         return
     r = yt().channelSections().insert(part="snippet,contentDetails", body=body).execute()
@@ -518,6 +542,7 @@ def main():
     sp.add_argument("video_id")
     sp.add_argument("privacy", choices=["private", "unlisted", "public"])
 
+    add("delete", cmd_delete, write=True).add_argument("video_id")
     sp = add("bio", cmd_bio, write=True)
     sp.add_argument("--desc-file")
     sp.add_argument("--keywords")
@@ -534,7 +559,8 @@ def main():
     sp.add_argument("video_id")
 
     sp = add("section-add", cmd_section_add, write=True)
-    sp.add_argument("playlist_id")
+    sp.add_argument("playlist_id", nargs="+")
+    sp.add_argument("--title", help="shelf title (needed for several playlists)")
     sp.add_argument("--position", type=int, default=0)
 
     add("section-delete", cmd_section_delete, write=True).add_argument("section_id")
